@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>每日一頁</title>
+<meta name="claude:search" content="每日一頁係一個日記式文字框，每日自動開新一頁，打字即時儲存，舊日子可以返去睇，但唔可以改。版面似撕日曆。又可以叫每日筆記、daily note、journal。">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+HK:wght@400;500&family=Noto+Serif+HK:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e9ede8;--paper:#fff;--ink:#1d2420;--mute:#66706a;--line:#d5ddd6;--day:#1f6b4a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121513;--paper:#1b201d;--ink:#e6ebe7;--mute:#929c95;--line:#2e3631;--day:#6cc79b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121513;--paper:#1b201d;--ink:#e6ebe7;--mute:#929c95;--line:#2e3631;--day:#6cc79b;color-scheme:dark}
+:root.sun{--day:#c4302b}
+@media (prefers-color-scheme:dark){:root.sun:not([data-theme="light"]){--day:#ff8078}}
+:root.sun[data-theme="dark"]{--day:#ff8078}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans HK",system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:12px}
+claude-header{display:flex;justify-content:flex-end;align-items:center;gap:8px;min-height:36px}
+.sheet{background:var(--paper);border-top:14px solid var(--day);border-radius:4px 4px 14px 14px}
+.date{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:2px dashed var(--line);color:var(--day)}
+#num{font:700 72px/1 "Noto Serif HK",serif;font-variant-numeric:tabular-nums}
+#month{font:700 20px/1.4 "Noto Serif HK",serif}
+textarea{display:block;width:100%;min-height:48vh;resize:vertical;border:0;background:transparent;color:inherit;font:inherit;font-size:17px;line-height:1.9;padding:14px 20px}
+textarea:focus-visible,button:focus-visible{outline:2px solid var(--day);outline-offset:-2px}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:40px;color:var(--mute);font-size:14px}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+#back{color:var(--day);font-weight:500}
+h2{font-size:15px;margin:16px 4px 6px}
+#list button{display:flex;gap:14px;width:100%;text-align:left;padding:10px 6px;border-bottom:1px solid var(--line)}
+#list b{font-weight:500;color:var(--day);white-space:nowrap}
+#list span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#empty{color:var(--mute);margin:0 4px}
+</style>
+</head>
+<body>
+<main>
+<claude-header></claude-header>
+<section class="sheet">
+  <div class="date"><div id="num"></div><div><div id="month"></div><div id="week"></div></div></div>
+  <textarea id="box" aria-label="今日嘅文字" placeholder="今日想寫啲咩？" readonly></textarea>
+</section>
+<div class="bar"><span id="status" role="status">載入緊…</span><button id="back" hidden>返去今日</button></div>
+<h2>舊頁</h2>
+<div id="list"></div>
+<p id="empty">聽日開新一頁之後，今日寫嘅嘢會喺呢度。</p>
+</main>
+<script>
+const $=id=>document.getElementById(id), KEY="daily:drafts";
+const iso=(d=new Date())=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+let today=iso(), view=today, col=null, ready=false;
+const entries={}, dirty=new Set(), busy=new Set(), timers={};
+let drafts={};
+try{drafts=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+const keep=()=>{try{localStorage.setItem(KEY,JSON.stringify(drafts));return true}catch(e){return false}};
+const status=t=>$("status").textContent=t;
+const parts=s=>{const [y,m,d]=s.split("-").map(Number);return {y,m,d,w:new Date(y,m-1,d).getDay()}};
+
+function render(){
+  const p=parts(view), box=$("box"), text=entries[view]?.text||"";
+  $("num").textContent=p.d;
+  $("month").textContent=p.y+"年"+p.m+"月";
+  $("week").textContent="星期"+"日一二三四五六"[p.w]+(view===today?"（今日）":"");
+  document.documentElement.classList.toggle("sun",p.w===0);
+  if(box.value!==text) box.value=text;
+  box.readOnly=!ready||view!==today;
+  $("back").hidden=view===today;
+  const old=Object.keys(entries).filter(k=>k!==today&&entries[k].text.trim()).sort().reverse();
+  $("empty").hidden=old.length>0;
+  $("list").replaceChildren(...old.map(k=>{
+    const q=parts(k), b=document.createElement("button"), a=document.createElement("b"), s=document.createElement("span");
+    a.textContent=(q.y!==parts(today).y?q.y+"年":"")+q.m+"月"+q.d+"日";
+    s.textContent=entries[k].text.trim().split("\n")[0];
+    b.append(a,s);
+    b.onclick=()=>{view=k;status("舊頁，只可以睇");render();scrollTo(0,0)};
+    return b;
+  }));
+}
+
+async function save(date){
+  if(!col||busy.has(date)||!dirty.has(date)) return;
+  busy.add(date);
+  const e=entries[date];
+  try{
+    await col.doc(date).set({date,text:e.text,t:e.t});
+    if(entries[date].t===e.t){dirty.delete(date);delete drafts[date];keep();status("已儲存")}
+  }catch(err){status(new Blob([e.text]).size>250000?"呢頁超出儲存上限，新改動未儲存到":"未儲存到，繼續打字會再試")}
+  busy.delete(date);
+  if(dirty.has(date)&&entries[date].t!==e.t) save(date);
+}
+
+$("box").oninput=()=>{
+  const date=view, e={text:$("box").value,t:Date.now()};
+  entries[date]=drafts[date]=e;
+  const ok=keep();
+  if(col){dirty.add(date);status("儲存緊…");clearTimeout(timers[date]);timers[date]=setTimeout(()=>save(date),700)}
+  else status(ok?"只儲存喺呢部機嘅瀏覽器":"呢度儲存唔到，走之前請先複製文字");
+};
+$("back").onclick=()=>{view=today;status("");render()};
+
+function tick(){
+  const now=iso();
+  if(now===today) return;
+  if(view===today) view=now;
+  today=now;status("新一頁");render();
+}
+setInterval(tick,20000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)tick();else dirty.forEach(save)});
+
+function localOnly(){
+  Object.assign(entries,drafts);ready=true;
+  status("只儲存喺呢部機嘅瀏覽器");render();
+}
+
+(async()=>{
+  render();
+  let db=null,id=null;
+  try{
+    db=await window.claude?.use("db");
+    const user=await window.claude?.use("user");
+    id=await user?.id();
+  }catch(e){}
+  if(!db||!id) return localOnly();
+  col=db.collection("data/users/"+id);
+  const slow=setTimeout(()=>status("載入得比較耐，請等等或者重新開一次"),10000);
+  col.orderBy("date","desc").limit(1000).onSnapshot(snap=>{
+    if(!ready&&snap.metadata.fromCache) return;
+    clearTimeout(slow);
+    snap.docs.forEach(d=>{const v=d.data();if(!dirty.has(d.id))entries[d.id]={text:v.text||"",t:v.t||0}});
+    if(!ready){
+      ready=true;
+      for(const [k,v] of Object.entries(drafts)){
+        if(!entries[k]||v.t>entries[k].t){entries[k]=v;dirty.add(k);save(k)}
+        else delete drafts[k];
+      }
+      keep();status("");
+    }
+    render();
+  },()=>{clearTimeout(slow);status("連唔到儲存空間，請重新開一次")});
+})();
+</script>
+</body>
+</html>
